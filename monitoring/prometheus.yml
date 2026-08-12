@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+
+  - job_name: "backend"
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "backend:8000"
+
+  - job_name: "anomaly-monitor"
+    metrics_path: /
+    static_configs:
+      - targets:
+          - "anomaly-monitor:9200"

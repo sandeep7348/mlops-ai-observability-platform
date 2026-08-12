@@ -1,0 +1,6 @@
+
+logs/*.log
+__pycache__/
+*.pyc
+qdrant_storage/
+.env

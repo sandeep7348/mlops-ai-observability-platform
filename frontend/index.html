@@ -1,0 +1,624 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Churn MLOps + Local RAG</title>
+
+  <style>
+    body {
+      font-family: Inter, Arial, sans-serif;
+      background: #0b1020;
+      color: #eef2ff;
+      margin: 0;
+    }
+
+    header {
+      padding: 22px 32px;
+      background: #111936;
+      border-bottom: 1px solid #26304f;
+    }
+
+    main {
+      max-width: 1250px;
+      margin: auto;
+      padding: 24px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: #121a33;
+      border: 1px solid #293556;
+      border-radius: 14px;
+      padding: 18px;
+    }
+
+    input,
+    select,
+    textarea,
+    button {
+      width: 100%;
+      box-sizing: border-box;
+      margin: 7px 0;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #36446a;
+      background: #0b1020;
+      color: white;
+    }
+
+    button {
+      background: #4659d9;
+      border: 0;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    button:hover {
+      opacity: 0.9;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.5;
+    }
+
+    .metric {
+      font-size: 28px;
+      font-weight: 800;
+    }
+
+    .muted {
+      color: #9aa7c7;
+    }
+
+    a {
+      color: #8ea2ff;
+    }
+
+    .status {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 8px;
+      background: #0b1020;
+    }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <h1>Churn MLOps + Local RAG</h1>
+  <div class="muted">
+    FastAPI · Qdrant · Ollama · Prometheus · Grafana · IsolationForest
+  </div>
+</header>
+
+<main>
+
+  <div class="grid">
+
+    <!-- CHURN PREDICTION -->
+    <section class="card">
+
+      <h2>Churn Prediction</h2>
+
+      <input
+        id="tenure"
+        type="number"
+        placeholder="Tenure"
+        value="12"
+      />
+
+      <input
+        id="monthly"
+        type="number"
+        placeholder="Monthly Charges"
+        value="70"
+      />
+
+      <input
+        id="total"
+        type="number"
+        placeholder="Total Charges"
+        value="840"
+      />
+
+      <select id="contract">
+        <option>Month-to-month</option>
+        <option>One year</option>
+        <option>Two year</option>
+      </select>
+
+      <select id="internet">
+        <option>Fiber optic</option>
+        <option>DSL</option>
+        <option>No</option>
+      </select>
+
+      <select id="payment">
+        <option>Electronic check</option>
+        <option>Mailed check</option>
+        <option>Bank transfer (automatic)</option>
+        <option>Credit card (automatic)</option>
+      </select>
+
+      <button onclick="predict()">
+        Predict Churn
+      </button>
+
+      <pre id="prediction"></pre>
+
+    </section>
+
+
+    <!-- RAG -->
+    <section class="card">
+
+      <h2>RAG Assistant</h2>
+
+      <textarea
+        id="question"
+        rows="5"
+        placeholder="Ask a question about your documents"
+      ></textarea>
+
+      <button onclick="askRag()">
+        Ask Local LLM
+      </button>
+
+      <div id="ragStatus" class="status muted"></div>
+
+      <pre id="answer"></pre>
+
+    </section>
+
+  </div>
+
+
+  <!-- MONITORING -->
+  <div class="grid" style="margin-top:16px">
+
+    <div class="card">
+      <div class="muted">Total Predictions</div>
+      <div id="requests" class="metric">—</div>
+    </div>
+
+    <div class="card">
+      <div class="muted">Anomalies</div>
+      <div id="anomalies" class="metric">—</div>
+    </div>
+
+    <div class="card">
+      <div class="muted">Latest Predictions</div>
+      <div id="history" class="metric">—</div>
+    </div>
+
+    <div class="card">
+      <div class="muted">Grafana</div>
+      <a
+        href="http://localhost:3002"
+        target="_blank"
+      >
+        Open dashboard
+      </a>
+    </div>
+
+  </div>
+
+</main>
+
+
+<script>
+
+/*
+ * IMPORTANT
+ * FastAPI is running on port 8000.
+ */
+const API = "http://localhost:8000";
+
+
+/* =========================
+   CHURN PREDICTION
+========================= */
+
+async function predict() {
+
+  try {
+
+    const payload = {
+      data: {
+
+        gender: "Female",
+        SeniorCitizen: 0,
+        Partner: "Yes",
+        Dependents: "No",
+
+        tenure: Number(
+          document.getElementById("tenure").value
+        ),
+
+        PhoneService: "Yes",
+        MultipleLines: "No",
+
+        InternetService:
+          document.getElementById("internet").value,
+
+        OnlineSecurity: "No",
+        OnlineBackup: "No",
+        DeviceProtection: "No",
+        TechSupport: "No",
+        StreamingTV: "No",
+        StreamingMovies: "No",
+
+        Contract:
+          document.getElementById("contract").value,
+
+        PaperlessBilling: "Yes",
+
+        PaymentMethod:
+          document.getElementById("payment").value,
+
+        MonthlyCharges:
+          Number(
+            document.getElementById("monthly").value
+          ),
+
+        TotalCharges:
+          Number(
+            document.getElementById("total").value
+          )
+      }
+    };
+
+
+    const response = await fetch(
+      API + "/predict",
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify(payload)
+      }
+    );
+
+
+    if (!response.ok) {
+
+      throw new Error(
+        "Prediction API returned HTTP " +
+        response.status
+      );
+
+    }
+
+
+    const data = await response.json();
+
+
+    document.getElementById(
+      "prediction"
+    ).textContent =
+      JSON.stringify(data, null, 2);
+
+
+    refresh();
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Prediction error:",
+      error
+    );
+
+    document.getElementById(
+      "prediction"
+    ).textContent =
+      "Prediction failed:\n\n" +
+      error.message;
+  }
+}
+
+
+/* =========================
+   RAG
+========================= */
+
+async function askRag() {
+
+  const question =
+    document
+      .getElementById("question")
+      .value
+      .trim();
+
+
+  const answerBox =
+    document.getElementById("answer");
+
+
+  const statusBox =
+    document.getElementById("ragStatus");
+
+
+  if (!question) {
+
+    answerBox.textContent =
+      "Please enter a question.";
+
+    return;
+  }
+
+
+  answerBox.textContent = "";
+
+  statusBox.textContent =
+    "Searching documents and generating answer...";
+
+
+  try {
+
+    console.log(
+      "Sending RAG query:",
+      question
+    );
+
+
+    const response = await fetch(
+      API + "/rag/query",
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify({
+          query: question,
+          top_k: 5
+        })
+      }
+    );
+
+
+    console.log(
+      "RAG HTTP status:",
+      response.status
+    );
+
+
+    if (!response.ok) {
+
+      const errorText =
+        await response.text();
+
+      throw new Error(
+        "RAG API error " +
+        response.status +
+        ": " +
+        errorText
+      );
+    }
+
+
+    const data =
+      await response.json();
+
+
+    console.log(
+      "RAG response:",
+      data
+    );
+
+
+    let output = "";
+
+
+    output += "ANSWER\n";
+    output += "==============================\n\n";
+
+    output +=
+      data.answer ||
+      "No answer returned.";
+
+
+    output +=
+      "\n\n\nSOURCES\n";
+
+    output +=
+      "==============================\n";
+
+
+    if (
+      data.sources &&
+      data.sources.length > 0
+    ) {
+
+      data.sources.forEach(
+        (source, index) => {
+
+          output +=
+            `${index + 1}. `;
+
+          output +=
+            `${source.source}`;
+
+          output +=
+            ` | Page: ${source.page}`;
+
+          output +=
+            ` | Score: ${Number(
+              source.score
+            ).toFixed(3)}`;
+
+          output += "\n";
+        }
+      );
+
+    }
+
+    else {
+
+      output +=
+        "No sources returned.\n";
+    }
+
+
+    output +=
+      "\nLatency: " +
+      data.latency_ms +
+      " ms";
+
+
+    answerBox.textContent =
+      output;
+
+
+    statusBox.textContent =
+      "RAG query completed successfully.";
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "RAG error:",
+      error
+    );
+
+
+    statusBox.textContent =
+      "RAG request failed.";
+
+
+    answerBox.textContent =
+      "Error:\n\n" +
+      error.message;
+  }
+}
+
+
+/* =========================
+   MONITORING
+========================= */
+
+async function refresh() {
+
+  try {
+
+    const [
+      predictionsResponse,
+      anomaliesResponse
+    ] = await Promise.all([
+
+      fetch(
+        API +
+        "/predictions/recent?limit=100"
+      ),
+
+      fetch(
+        API +
+        "/anomalies/recent?limit=100"
+      )
+
+    ]);
+
+
+    if (!predictionsResponse.ok) {
+
+      throw new Error(
+        "Predictions API returned HTTP " +
+        predictionsResponse.status
+      );
+    }
+
+
+    if (!anomaliesResponse.ok) {
+
+      throw new Error(
+        "Anomaly API returned HTTP " +
+        anomaliesResponse.status
+      );
+    }
+
+
+    const predictions =
+      await predictionsResponse.json();
+
+
+    const anomalies =
+      await anomaliesResponse.json();
+
+
+    document.getElementById(
+      "requests"
+    ).textContent =
+      predictions.length;
+
+
+    document.getElementById(
+      "anomalies"
+    ).textContent =
+      anomalies.length;
+
+
+    document.getElementById(
+      "history"
+    ).textContent =
+      predictions.length;
+
+  }
+
+  catch (error) {
+
+    console.error(
+      "Monitoring refresh failed:",
+      error
+    );
+
+
+    document.getElementById(
+      "requests"
+    ).textContent =
+      "Offline";
+
+
+    document.getElementById(
+      "anomalies"
+    ).textContent =
+      "Offline";
+
+
+    document.getElementById(
+      "history"
+    ).textContent =
+      "Offline";
+  }
+}
+
+
+/* Initial load */
+refresh();
+
+
+/* Refresh every 5 seconds */
+setInterval(
+  refresh,
+  5000
+);
+
+</script>
+
+</body>
+</html>
